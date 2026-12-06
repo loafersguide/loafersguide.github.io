@@ -25,8 +25,7 @@ class Page(HTMLParser):
             assert attr not in self.ids, f'duplicate id: {attr}'
             self.ids.add(attr)
         if tag == 'script':
-            assert 'defer' in attrs, 'the optional chapter index script must not block rendering'
-            self.scripts.append(attrs.get('src'))
+            self.scripts.append(attrs)
         if tag == 'meta' and attrs.get('name') == 'theme-color':
             self.theme_colors.append(attrs.get('content'))
         self.links.extend(attrs[a] for a in ('href', 'src') if a in attrs)
@@ -40,31 +39,33 @@ chapters = ('introduction', 'prolog', 'history-and-development', 'existing-campu
 reading_pages = {'index.html', *(f'guide/{slug}/index.html' for slug in chapters[1:])}
 redirect_pages = {'guide/index.html', 'guide/introduction/index.html'}
 assert {str(file.relative_to(ROOT)) for file in pages} == reading_pages | redirect_pages
+analytics = {'data-goatcounter': 'https://loafersguide.goatcounter.com/count',
+             'async': None, 'src': 'https://gc.zgo.at/count.js'}
 css = (ROOT / 'assets/site.css').read_text(encoding='utf-8')
 paper = re.search(r':root\s*\{[^}]*--paper:\s*(#[0-9a-fA-F]{6})\s*;', css)[1]
 for file, page in pages.items():
     relative_file = file.relative_to(ROOT).as_posix()
-    expected_scripts = (['./assets/chapter-index.js'] if relative_file == 'index.html' else
-                        ['../../assets/chapter-index.js'] if relative_file in {
-                            f'guide/{slug}/index.html' for slug in chapters[1:]
-                        } else [])
+    is_reading_page = relative_file in reading_pages
+    prefix = '.' if relative_file == 'index.html' else '../..'
+    expected_scripts = ([analytics, {'defer': None, 'src': f'{prefix}/assets/chapter-index.js'}]
+                        if is_reading_page else [])
     assert page.scripts == expected_scripts, (relative_file, page.scripts)
     html = file.read_text(encoding='utf-8')
     assert 'class="masthead"' not in html and 'Digital edition by' not in html
     if relative_file in redirect_pages:
         assert 'http-equiv="refresh"' in html and '<main' not in html
-    if expected_scripts:
+    if is_reading_page:
         assert page.theme_colors == [paper], (relative_file, page.theme_colors)
         assert html.count('<nav class="pagination"') == 1
         before, end = html.split('<footer class="chapter-end">', 1)
         assert '</article>' in before and end.index('class="chapter-colophon"') < end.index('class="pagination"')
         assert 'Back to top' not in html
-    if expected_scripts and relative_file != 'index.html':
+    if is_reading_page and relative_file != 'index.html':
         assert re.search(r'<article class="prose"[^>]*aria-labelledby="chapter-heading">\s*'
                          r'<h1 class="chapter-label" id="chapter-heading">', html)
         assert 'chapter-meta' not in html
     index = re.search(r'<nav class="chapter-toc"[^>]*>(.*?)</nav>', html, re.S)
-    if expected_scripts:
+    if is_reading_page:
         assert index
         headings = re.findall(r'<h2 id="([^"]+)">', html)
         assert re.findall(r'href="#([^"]+)"', index[1]) == headings
